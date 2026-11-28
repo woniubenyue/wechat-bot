@@ -537,9 +537,79 @@ async function routeQa(content, cfg = CONFIG) {
   return textResult('qa', answer);
 }
 
+
+// ---------------- 蜗牛源个人码自动发放（Supabase 表 source_codes，一人一码） ----------------
+// 粉丝发「蜗牛源」→ 先查他领过没：领过回同一个码；没领过从码池取一个未发出的码
+// 条件占用（PATCH 带 status=eq.free，防并发重复发同一码）；池空回补码提示。
+// 存储走 Edge Function 自动注入的 SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY 环境变量。
+
+const SRC_CLAIM_URL = 'https://woniubenyue.cn/source/claim.html';
+const SRC_CONFIG = { url: '', key: '' };
+try { SRC_CONFIG.url = Deno.env.get('SUPABASE_URL') ?? ''; } catch (e) {}
+try { SRC_CONFIG.key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''; } catch (e) {}
+
+// 成功返回解析后的 JSON，任何失败返回 null（调用方据此走兜底文案，绝不静默）
+async function sbFetch(path, options = {}, timeoutSec = 2.5) {
+  if (!SRC_CONFIG.url || !SRC_CONFIG.key) return null;
+  let res;
+  try {
+    res = await fetchWithTimeout(SRC_CONFIG.url.replace(/\/+$/, '') + '/rest/v1/' + path, {
+      ...options,
+      headers: {
+        apikey: SRC_CONFIG.key,
+        Authorization: 'Bearer ' + SRC_CONFIG.key,
+        'Content-Type': 'application/json',
+        ...(options.headers ?? {}),
+      },
+    }, timeoutSec * 1000);
+  } catch (_) {
+    return null;
+  }
+  if (!res || !res.ok) return null;
+  try {
+    return JSON.parse(await res.text());
+  } catch (_) {
+    return null;
+  }
+}
+
+async function routeSourceCode(openid) {
+  const fallback = '蜗牛源个人码领取通道刚打了个盹，稍后再发一次「蜗牛源」试试；急的话去 QQ 频道 pd09917598 找站长。';
+  if (!openid) return textResult('source-code', fallback);
+  // 1) 已经领过 → 回他自己的码
+  const mine = await sbFetch('source_codes?openid=eq.' + encodeURIComponent(openid) + '&select=code&limit=1');
+  if (mine === null) return textResult('source-code', fallback);
+  if (Array.isArray(mine) && mine.length > 0 && mine[0].code) {
+    return textResult('source-code', '你的蜗牛源个人码是：' + mine[0].code + '\n打开 ' + SRC_CLAIM_URL + ' 输入这个码，就能生成你的专属源链接（30天有效）。');
+  }
+  // 2) 取候选空码，逐个条件占用
+  const free = await sbFetch('source_codes?status=eq.free&select=code&order=code.asc&limit=5');
+  if (free === null) return textResult('source-code', fallback);
+  if (Array.isArray(free) && free.length > 0) {
+    for (const row of free) {
+      const code = row.code;
+      if (!code) continue;
+      const claimed = await sbFetch('source_codes?code=eq.' + encodeURIComponent(code) + '&status=eq.free', {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ status: 'used', openid: openid, issued_at: new Date().toISOString() }),
+      });
+      if (Array.isArray(claimed) && claimed.length > 0) {
+        return textResult('source-code', '你的蜗牛源个人码来了：' + code + '\n打开 ' + SRC_CLAIM_URL + ' 输入这个码，就能生成你的专属源链接（30天有效）。一人一码，别转发给别人哦。');
+      }
+    }
+    return textResult('source-code', fallback);
+  }
+  // 3) 码发完了
+  return textResult('source-code', '个人码刚发完，站长正在补码，晚点再发「蜗牛源」试试；急的话去 QQ 频道 pd09917598 找站长。');
+}
+
 // ---------------- 路由总入口 ----------------
 
-async function routeText(content, rules = RULES) {
+async function routeText(content, rules = RULES, openid = '') {
+  if (content === '蜗牛源' && openid !== '') {
+    return await routeSourceCode(openid);
+  }
   return routeRules(content, rules)
     ?? await routeMusic(content)
     ?? await routeWeather(content)
@@ -614,7 +684,7 @@ async function handleRequest(request) {
   }
 
   if (msg.type === 'text') {
-    const result = await routeText(msg.content);
+    const result = await routeText(msg.content, RULES, msg.from);
     wxLog(msg.from, msg.content, result.route);
     return xmlResponse(renderReply(result, to, from));
   }
@@ -645,4 +715,6 @@ export {
   musicFromSearchJson,
   weatherFromJson,
   routeText,
+  routeSourceCode,
+  SRC_CONFIG,
 };
