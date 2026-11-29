@@ -545,12 +545,15 @@ async function routeQa(content, cfg = CONFIG) {
 
 const SRC_CLAIM_URL = 'https://woniubenyue.cn/source/claim.html';
 const SRC_CONFIG = { url: '', key: '' };
-try { SRC_CONFIG.url = Deno.env.get('SUPABASE_URL') ?? ''; } catch (e) {}
-try { SRC_CONFIG.key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''; } catch (e) {}
+try { SRC_CONFIG.url = Deno.env.get('SUPABASE_URL') ?? Deno.env.get('SRC_SB_URL') ?? ''; } catch (e) {}
+try { SRC_CONFIG.key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? Deno.env.get('SRC_SB_KEY') ?? ''; } catch (e) {}
 
 // 成功返回解析后的 JSON，任何失败返回 null（调用方据此走兜底文案，绝不静默）
 async function sbFetch(path, options = {}, timeoutSec = 2.5) {
-  if (!SRC_CONFIG.url || !SRC_CONFIG.key) return null;
+  if (!SRC_CONFIG.url || !SRC_CONFIG.key) {
+    console.log('sbFetch: env missing, url set=' + !!SRC_CONFIG.url + ' key set=' + !!SRC_CONFIG.key);
+    return null;
+  }
   let res;
   try {
     res = await fetchWithTimeout(SRC_CONFIG.url.replace(/\/+$/, '') + '/rest/v1/' + path, {
@@ -565,7 +568,10 @@ async function sbFetch(path, options = {}, timeoutSec = 2.5) {
   } catch (_) {
     return null;
   }
-  if (!res || !res.ok) return null;
+  if (!res || !res.ok) {
+    console.log('sbFetch: http fail, status=' + (res ? res.status : 'no-response') + ' path=' + path.split('?')[0]);
+    return null;
+  }
   try {
     return JSON.parse(await res.text());
   } catch (_) {
