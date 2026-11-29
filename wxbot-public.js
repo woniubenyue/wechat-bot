@@ -545,8 +545,8 @@ async function routeQa(content, cfg = CONFIG) {
 
 const SRC_CLAIM_URL = 'https://woniubenyue.cn/source/claim.html';
 const SRC_CONFIG = { url: '', key: '' };
-try { SRC_CONFIG.url = Deno.env.get('SUPABASE_URL') ?? Deno.env.get('SRC_SB_URL') ?? ''; } catch (e) {}
-try { SRC_CONFIG.key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? Deno.env.get('SRC_SB_KEY') ?? ''; } catch (e) {}
+try { SRC_CONFIG.url = Deno.env.get('SRC_SB_URL') ?? Deno.env.get('SUPABASE_URL') ?? ''; } catch (e) {}
+try { SRC_CONFIG.key = Deno.env.get('SRC_SB_KEY') ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''; } catch (e) {}
 
 // 成功返回解析后的 JSON，任何失败返回 null（调用方据此走兜底文案，绝不静默）
 async function sbFetch(path, options = {}, timeoutSec = 2.5) {
